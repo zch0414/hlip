@@ -1,0 +1,40 @@
+CLASSNAMES = (
+    "subdural_hematoma", "epidural_hematoma", "brain_contusion", "diffuse_axonal_injury", "cerebral_aneurysm",
+    "arteriovenous_malformation", "cavernous_malformation_cavernoma", "venous_sinus_thrombosis", "acute_ischemic_stroke",
+    "chronic_ischemic_stroke", "moya_moya_disease", "small_vessel_ischemic_disease", "lacunar_stroke",
+    "intracranial_hemorrhage", "intraparenchymal_hemorrhage", "intraventricular_hemorrhage",
+    "aneurysmal_subarachnoid_hemorrhage", "traumatic_subarachnoid_hemorrhage", "multiple_sclerosis",
+    "neuromyelitis_optica", "neurosarcoidosis", "brain_abscess", "viral_encephalitis", "arachnoid_cyst", "pineal_cyst",
+    "epidermoid_cyst", "colloid_cyst", "brain_tumor", "orbital_tumor", "head_neck_tumor", "spine_tumor", "nerve_tumor",
+    "spinal_degenerative_changes", "glioma", "high_grade_glioma", "low_grade_glioma", "brain_metastasis", "meningioma",
+    "schwannoma", "lymphoma", "pineal_tumor", "intraventricular_tumor", "pediatric_posterior_fossa_tumor",
+    "brainstem_glioma", "pituitary_tumor", "rathkes_cleft_cyst", "craniopharyngioma", "chordoma_chondrosarcoma",
+    "chiari_malformation", "cerebral_atrophy", "brain_herniation", "brain_mass_effect", "brain_midline_shift",
+    "cephaloceles", "encephalomalacia_gliosis", "cerebral_edema", "cavum_septum_pellucidum", "dandy_walker_malformation",
+    "mega_cisterna_magna", "heterotopia", "pachygyria_lissencephaly", "schizencephaly", "dysgenesis_corpus_callosum",
+    "ventriculomegaly", "hydrocephalus_ex_vacuo", "obstructive_hydrocephalus", "subdural_hygroma_effusions",
+    "intracranial_hypotension", "craniotomy_craniectomy", "tumor_resection_cavity", "postsurgical_changes",
+    "pneumocephalus", "catheter", "spine_syrinx"
+)
+
+
+TEMPLATES = (
+    lambda c: f"This study shows: {c}.",
+    lambda c: f"This study shows: {c} identified.", 
+    lambda c: f"This study shows: {c} noted.", 
+    lambda c: f"This study shows: {c} seen.", 
+    lambda c: f"This study shows: new {c}.",
+    lambda c: f"This study shows: known {c}.",
+    lambda c: f"This study shows: prominent {c}.",
+    lambda c: f"This study shows: likely {c}.",
+    lambda c: f"This study shows: possibly {c}.",
+    lambda c: f"This study shows: indicating {c}.",
+    lambda c: f"This study shows: reflecting {c}.",
+    lambda c: f"This study shows: representing {c}.",
+    lambda c: f"This study shows: suggesting {c}.",
+    lambda c: f"This study shows: indicative of {c}.",
+    lambda c: f"This study shows: suggestive of {c}.",
+    lambda c: f"This study shows: related to {c}.",
+    lambda c: f"This study shows: consistent with {c}.",
+    lambda c: f"This study shows: compatible with {c}.",
+)

@@ -1,12 +1,9 @@
-# headers in the CSV file
 HEADERS = ("Any", "Epidural", "Intraparenchymal", "Intraventricular", "Subarachnoid", "Subdural")
 
 
-# classnames in the prompt
 CLASSNAMES = ("intracranial hemorrhage", "epidural hemorrhage", "intraparenchymal hemorrhage", "intraventricular hemorrhage", "subarachnoid hemorrhage", "subdural hemorrhage")
 
 
-# prompt templates
 TEMPLATES = (
     lambda c: f"This study shows: {c}.",
     lambda c: f"This study shows: {c} identified.", 

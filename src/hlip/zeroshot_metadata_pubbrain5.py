@@ -1,8 +1,6 @@
-# headers in the CSV file
 HEADERS = ("Normal", "Stroke", "Glioma", "Meningioma", "Metastasis")
 
 
-# classnames in the prompt
 CLASSNAMES = ("no significant abnormalities", "acute stroke", "glioma", "meningioma", "metastasis")
 
 

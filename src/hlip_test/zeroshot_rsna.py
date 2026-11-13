@@ -13,6 +13,7 @@ from tqdm import tqdm
 from sklearn.metrics import roc_auc_score
 
 import torch
+import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 from torchvision.transforms import Normalize
 
@@ -32,13 +33,12 @@ from hlip.zeroshot_metadata_rsna import HEADERS, CLASSNAMES, TEMPLATES
 # arguments
 def get_args_parser():
     parser = argparse.ArgumentParser('Perform Zero-shot', add_help=False)
-    parser.add_argument('--model', default='clip-vit_large-scan_study-dualdinotxt1568', type=str)
-    parser.add_argument('--resume', default='/pretrained/clip-vit_large-scan_study-dualdinotxt1568.pt', type=str)
+    parser.add_argument('--model', default='model_name', type=str)
+    parser.add_argument('--resume', default='/path/to/model.pt', type=str)
     parser.add_argument('--huggingface', default=None, type=str, help='HF model repo id, e.g., zch0414/clip-vit_large-scan_study-dualdinotxt1568')
     
     parser.add_argument('--data-root', default='/path/to/rsna')
-    parser.add_argument('--input-file', default='../../data/rsna/rsna.csv')
-    parser.add_argument('--zeroshot-format', default='internal', type=str)
+    parser.add_argument('--input-file', default='/path/to/rsna.csv')
     parser.add_argument('--workers', default=8, type=int)
     parser.add_argument('--save', default='', type=str)
 
@@ -55,6 +55,44 @@ def random_seed(seed=42, rank=0):
 
 
 # data
+def hard_code_resize_crop(img_tensor):
+    """
+    Resize to (48, H, W) with nearest-exact interpolation.
+    Pad H/W to the longest side.
+    Resize to (48, 256, 256) then center crop to (48, 224, 224).
+    """
+    if img_tensor.dtype != torch.float32:
+        img_tensor = img_tensor.float()
+
+    D, H, W = img_tensor.shape
+    if D != 48:
+        img_tensor = F.interpolate(
+            img_tensor[None, None, ...],
+            size=(48, H, W),
+            mode='nearest-exact',
+        ).squeeze(0).squeeze(0)
+
+    if H != W:
+        max_side = max(H, W)
+        pad_h = max_side - H
+        pad_w = max_side - W
+        pad_top = pad_h // 2
+        pad_bottom = pad_h - pad_top
+        pad_left = pad_w // 2
+        pad_right = pad_w - pad_left
+        img_tensor = F.pad(img_tensor, (pad_left, pad_right, pad_top, pad_bottom), value=0)
+        H = W = max_side
+
+    img_tensor = F.interpolate(
+        img_tensor[:, None, ...],
+        size=(256, 256),
+        mode='bilinear',
+        align_corners=False,
+    ).squeeze(1)
+
+    return img_tensor[:, 16:240, 16:240]
+
+
 class RSNADataset(Dataset):
     def __init__(
         self,
@@ -65,9 +103,8 @@ class RSNADataset(Dataset):
         self.studies = []
         df = pd.read_csv(input_file)
         for _, row in df.iterrows():
-            for uid in os.listdir(os.path.join(self.data_root, f"RSNA_{row['study']}")):
-                if len(os.listdir(os.path.join(self.data_root, f"RSNA_{row['study']}", uid))):
-                    self.studies.append((f"RSNA_{row['study']}/{uid}", row[list(HEADERS)].astype(int).tolist()))
+            if os.path.exists(os.path.join(data_root, f"RSNA_{str(row['study'])}")):
+                self.studies.append((str(row['study']), row[list(HEADERS)].astype(int).tolist()))
 
         # debug
         # self.studies = self.studies[: 32]
@@ -81,17 +118,33 @@ class RSNADataset(Dataset):
         study, target = self.studies[idx]
 
         image = []
-        for scan in [os.path.join(self.data_root, study, p, 'img.pt') for p in os.listdir(os.path.join(self.data_root, study))]:
+        uid = os.listdir(os.path.join(self.data_root, f"RSNA_{study}"))[0]
+        for scan in [
+            os.path.join(self.data_root, f"RSNA_{study}", uid, p, 'img.pt')
+            for p in os.listdir(os.path.join(self.data_root, f"RSNA_{study}", uid))
+            if os.path.isfile(os.path.join(self.data_root, f"RSNA_{study}", uid, p, 'img.pt'))
+        ]:
             # load in img
-            img = torch.load(scan, weights_only=True)                
+            img = torch.load(scan, weights_only=True)
             img = img.float() / 255.0
+            if img.shape != (48, 224, 224):
+                spatial_shape = img.shape[1:]
+                nonzero_slice_mask = img.reshape(img.shape[0], -1).ne(0).any(dim=1)
+                img = img[nonzero_slice_mask]
+                if img.shape[0] == 0:
+                    img = torch.zeros((1, *spatial_shape), dtype=torch.float32)
+                img = hard_code_resize_crop(img)
 
             # normalize
             img = self.normalizer(img[None, ...])
-            image.append(img) 
+            image.append(img)
         
         # NOTE: convert image to torch.float16 by default
-        return {'image': torch.stack(image, dim=0).to(dtype=torch.float16), 'target': torch.as_tensor(target, dtype=torch.long)}
+        return {
+            'study': study,
+            'image': torch.stack(image, dim=0).to(dtype=torch.float16),
+            'target': torch.as_tensor(target, dtype=torch.long),
+        }
     
 
 def get_data(data_root, input_file, workers, distributed):
@@ -110,21 +163,21 @@ def get_data(data_root, input_file, workers, distributed):
 
 
 # metric
-def compute_rsna_metrics(ground_truth, prediction):
-    assert prediction.shape == ground_truth.shape and prediction.shape[1] == len(HEADERS), f"Expected [N, {len(HEADERS)}] inputs."
+def compute_metrics(ground_truth, prediction):
+    assert prediction.shape == ground_truth.shape and prediction.shape[1] == len(CLASSNAMES), f"Expected [N, {len(CLASSNAMES)}] inputs."
 
     results = {}
+    valid_aucs = []
     for i, name in enumerate(CLASSNAMES):
         y_true, y_score = ground_truth[:, i], prediction[:, i]
-        results[f"auc ({name})"] = float(
-            roc_auc_score(y_true, y_score)
-        ) if len(np.unique(y_true)) > 1 else np.nan
+        if len(np.unique(y_true)) > 1:
+            auc = float(roc_auc_score(y_true, y_score))
+            valid_aucs.append(auc)
+        else:
+            auc = np.nan
+        results[f"auc ({name})"] = auc
 
-    try:
-        macro_auc = roc_auc_score(ground_truth, prediction, average="macro", multi_class="ovr")
-    except ValueError:
-        macro_auc = np.nan
-    results["auc (rsna)"] = float(macro_auc)
+    results["auc (rsna)"] = float(np.mean(valid_aucs)) if valid_aucs else np.nan
 
     return results
 
@@ -147,10 +200,12 @@ def run(model, tokenizer, dataloader, args):
             use_tqdm=False,
         )
 
+    studies = []
     prediction = []
     ground_truth = []
     with torch.inference_mode():
         for batch in tqdm(dataloader, total=len(dataloader), disable=not is_master(args)):
+            studies.extend(batch['study'])
             image = batch['image'].to(device=device, dtype=input_dtype, non_blocking=True)
             ground_truth.append(batch['target'].cpu())
 
@@ -160,7 +215,7 @@ def run(model, tokenizer, dataloader, args):
                 logits_per_image = image_features @ classifier
                 prediction.append(logits_per_image.detach().cpu())
             
-    return torch.cat(ground_truth, dim=0), torch.cat(prediction, dim=0)
+    return studies, torch.cat(ground_truth, dim=0), torch.cat(prediction, dim=0)
 
 
 # main
@@ -224,28 +279,48 @@ def main(args):
         model = model.module
         
     model.eval()
-    ground_truth, prediction = run(model, tokenizer, dataloader, args)
+    studies, ground_truth, prediction = run(model, tokenizer, dataloader, args)
     if args.distributed:
+        studies = all_gather_object(args, studies)
         prediction = all_gather_object(args, prediction)
         ground_truth = all_gather_object(args, ground_truth)
     else:
+        studies = [studies]
         prediction = [prediction]
         ground_truth = [ground_truth]
 
     if is_master(args):
+        studies = [study for rank_studies in studies for study in rank_studies]
         prediction = torch.cat(prediction, dim=0)
         ground_truth = torch.cat(ground_truth, dim=0)
 
+        unique_indices = []
+        seen_studies = set()
+        for index, study in enumerate(studies):
+            if study not in seen_studies:
+                seen_studies.add(study)
+                unique_indices.append(index)
+        studies = [studies[index] for index in unique_indices]
+        prediction = prediction[unique_indices]
+        ground_truth = ground_truth[unique_indices]
+
         print(f'Compute metrics on {prediction.shape[0]} cases.')
-        results = compute_rsna_metrics(ground_truth, prediction)
+        results = compute_metrics(ground_truth, prediction)
         for k, v in results.items():
             print(f'{k}: {v:.4f}')
         if args.save:
             p = Path(args.save)
             p.parent.mkdir(parents=True, exist_ok=True)
-            with p.open("a", encoding="utf-8") as f:   # append one JSON per line
-                f.write(json.dumps(results, ensure_ascii=False))
-                f.write("\n")
+            prediction_df = pd.DataFrame(
+                prediction.float().numpy(),
+                index=[str(study) for study in studies],
+                columns=HEADERS,
+            )
+            input_df = pd.read_csv(args.input_file, dtype={'study': str})
+            output_df = pd.DataFrame(index=input_df.index, columns=input_df.columns)
+            output_df['study'] = input_df['study']
+            output_df[list(HEADERS)] = prediction_df.loc[input_df['study']].to_numpy()
+            output_df.to_csv(p, index=False, lineterminator='\r\n')
 
 
 if __name__ == '__main__':

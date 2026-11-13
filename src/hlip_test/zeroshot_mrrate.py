@@ -13,6 +13,7 @@ from tqdm import tqdm
 from sklearn.metrics import roc_auc_score
 
 import torch
+import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 from torchvision.transforms import Normalize
 
@@ -26,21 +27,22 @@ from timm.data.constants import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 from huggingface_hub import snapshot_download
 
 from hlip import visual_encoder
-from hlip.zeroshot_metadata_mrrate import CLASSNAMES, TEMPLATES
+from hlip import zeroshot_metadata_mrrate_37, zeroshot_metadata_mrrate_74
 
 
 # arguments
 def get_args_parser():
     parser = argparse.ArgumentParser('Perform Zero-shot', add_help=False)
-    parser.add_argument('--model', default='clip-vit_large-scan_study-dualdinotxt1568', type=str)
-    parser.add_argument('--resume', default='/pretrained/clip-vit_large-scan_study-dualdinotxt1568.pt', type=str)
+    parser.add_argument('--model', default='model_name', type=str)
+    parser.add_argument('--resume', default='/path/to/model.pt', type=str)
     parser.add_argument('--huggingface', default=None, type=str, help='HF model repo id, e.g., zch0414/clip-vit_large-scan_study-dualdinotxt1568')
     
     parser.add_argument('--data-root', default='/path/to/mr_rate')
-    parser.add_argument('--input-file', default='../../data/mr_rate/mr_rate_test.csv')
-    parser.add_argument('--simple-template', default=False, action='store_true')
+    parser.add_argument('--input-file', default='/path/to/mr_rate.csv')
     parser.add_argument('--workers', default=8, type=int)
     parser.add_argument('--save', default='', type=str)
+
+    parser.add_argument('--label-system', type=int, choices=(37, 74), default=74)
 
     # hack argument
     parser.add_argument('--horovod', default=False, action='store_true')
@@ -55,21 +57,60 @@ def random_seed(seed=42, rank=0):
 
 
 # data
-class StudyDataset(Dataset):
+def hard_code_resize_crop(img_tensor):
+    """
+    Resize to (48, H, W) with nearest-exact interpolation.
+    Pad H/W to the longest side.
+    Resize to (48, 256, 256) then center crop to (48, 224, 224).
+    """
+    if img_tensor.dtype != torch.float32:
+        img_tensor = img_tensor.float()
+
+    D, H, W = img_tensor.shape
+    if D != 48:
+        img_tensor = F.interpolate(
+            img_tensor[None, None, ...],
+            size=(48, H, W),
+            mode='nearest-exact',
+        ).squeeze(0).squeeze(0)
+
+    if H != W:
+        max_side = max(H, W)
+        pad_h = max_side - H
+        pad_w = max_side - W
+        pad_top = pad_h // 2
+        pad_bottom = pad_h - pad_top
+        pad_left = pad_w // 2
+        pad_right = pad_w - pad_left
+        img_tensor = F.pad(img_tensor, (pad_left, pad_right, pad_top, pad_bottom), value=0)
+        H = W = max_side
+
+    img_tensor = F.interpolate(
+        img_tensor[:, None, ...],
+        size=(256, 256),
+        mode='bilinear',
+        align_corners=False,
+    ).squeeze(1)
+
+    return img_tensor[:, 16:240, 16:240]
+
+
+class MRRATEDataset(Dataset):
     def __init__(
         self,
         data_root,
         input_file,
     ):
+        self.data_root = data_root
         self.studies = []
         df = pd.read_csv(input_file)
         for _, row in df.iterrows():
-            if os.path.exists(os.path.join(data_root, row['study_uid'])):
-                self.studies.append((os.path.join(data_root, row['study_uid']), row[list(CLASSNAMES)].astype(int).tolist()))
-        
+            if os.path.exists(os.path.join(self.data_root, str(row['study']))):
+                self.studies.append((str(row['study']), row[list(CLASSNAMES)].astype(int).tolist()))
+
         # debug
         # self.studies = self.studies[: 32]
-        
+
         self.normalizer = Normalize(torch.as_tensor(IMAGENET_DEFAULT_MEAN).mean(), torch.as_tensor(IMAGENET_DEFAULT_STD).mean())
 
     def __len__(self):
@@ -80,21 +121,35 @@ class StudyDataset(Dataset):
 
         image = []
         for scan in [
-            os.path.join(study, p, "img.pt")
-            for p in os.listdir(study)
-            if os.path.isfile(os.path.join(study, p, "img.pt"))
-        ]:            
+            os.path.join(self.data_root, study, p, "img.pt")
+            for p in os.listdir(os.path.join(self.data_root, study))
+            if os.path.isfile(os.path.join(self.data_root, study, p, "img.pt"))
+        ]:
+            # load in img
             img = torch.load(scan, weights_only=True)
             img = img.float() / 255.0
+            if img.shape != (48, 224, 224):
+                spatial_shape = img.shape[1:]
+                nonzero_slice_mask = img.reshape(img.shape[0], -1).ne(0).any(dim=1)
+                img = img[nonzero_slice_mask]
+                if img.shape[0] == 0:
+                    img = torch.zeros((1, *spatial_shape), dtype=torch.float32)
+                img = hard_code_resize_crop(img)
+
+            # normalize
             img = self.normalizer(img[None, ...])
-            image.append(img) 
+            image.append(img)
         
         # NOTE: convert image to torch.float16 by default
-        return {'image': torch.stack(image, dim=0).to(dtype=torch.float16), 'target': torch.as_tensor(target, dtype=torch.long)}
+        return {
+            'study': study,
+            'image': torch.stack(image, dim=0).to(dtype=torch.float16),
+            'target': torch.as_tensor(target, dtype=torch.long),
+        }
 
 
 def get_data(data_root, input_file, workers, distributed):
-    dataset = StudyDataset(data_root, input_file)
+    dataset = MRRATEDataset(data_root, input_file)
     sampler = torch.utils.data.distributed.DistributedSampler(dataset) if distributed else None
     dataloader = DataLoader(
         dataset,
@@ -110,27 +165,21 @@ def get_data(data_root, input_file, workers, distributed):
 
 # metric
 def compute_metrics(ground_truth, prediction):
-    assert prediction.shape == ground_truth.shape
+    assert prediction.shape == ground_truth.shape and prediction.shape[1] == len(CLASSNAMES), f"Expected [N, {len(CLASSNAMES)}] inputs."
+
     results = {}
+    valid_aucs = []
+    for i, name in enumerate(CLASSNAMES):
+        y_true, y_score = ground_truth[:, i], prediction[:, i]
+        if len(np.unique(y_true)) > 1:
+            auc = float(roc_auc_score(y_true, y_score))
+            valid_aucs.append(auc)
+        else:
+            auc = np.nan
+        results[f"auc ({name})"] = auc
 
-    per_label_aucs = []
-    ground_truth = np.asarray(ground_truth)
-    prediction = np.asarray(prediction)
+    results["auc (mrrate)"] = float(np.mean(valid_aucs)) if valid_aucs else np.nan
 
-    for k in range(ground_truth.shape[1]):
-        gt = ground_truth[:, k]
-        pred = prediction[:, k]
-
-        # Skip labels that are all-0 or all-1 (AUC undefined)
-        if np.unique(gt).size < 2:
-            continue
-
-        per_label_aucs.append(roc_auc_score(gt, pred))
-
-    auc = float(np.mean(per_label_aucs)) if len(per_label_aucs) > 0 else np.nan
-    results.update({
-        'auc (mri)': float(auc),
-    })
     return results
 
 
@@ -152,24 +201,30 @@ def run(model, tokenizer, dataloader, args):
             use_tqdm=False,
         )
 
+    studies = []
     prediction = []
     ground_truth = []
     with torch.inference_mode():
         for batch in tqdm(dataloader, total=len(dataloader), disable=not is_master(args)):
+            studies.extend(batch['study'])
             image = batch['image'].to(device=device, dtype=input_dtype, non_blocking=True)
-            ground_truth.append(batch['target'].to(device=device, non_blocking=True))
+            ground_truth.append(batch['target'].cpu())
 
             with autocast():
                 model_out = model(image=image)
                 image_features = model_out['image_features'][:, 0, :]
                 logits_per_image = image_features @ classifier
-                prediction.append(logits_per_image)
+                prediction.append(logits_per_image.detach().cpu())
 
-    return torch.cat(ground_truth, dim=0).cpu(), torch.cat(prediction, dim=0).cpu()
+    return studies, torch.cat(ground_truth, dim=0), torch.cat(prediction, dim=0)
 
 
 # main
 def main(args):
+    global CLASSNAMES, TEMPLATES
+    metadata = {37: zeroshot_metadata_mrrate_37, 74: zeroshot_metadata_mrrate_74}[args.label_system]
+    CLASSNAMES, TEMPLATES = metadata.CLASSNAMES, metadata.TEMPLATES
+
     if torch.cuda.is_available():
         # This enables tf32 on Ampere GPUs which is only 8% slower than
         # float16 and almost as accurate as float32
@@ -209,7 +264,7 @@ def main(args):
         sd = checkpoint['state_dict']
         # sd = {k.replace('module.visual.trunk.series_posemb', 'module.visual.trunk.sequential_posemb'): v for k, v in sd.items()}
         sd = {k[len('module.'):]: v for k, v in sd.items()}
-        
+
     model.load_state_dict(sd)
     tokenizer = get_tokenizer(args.model)
 
@@ -229,29 +284,48 @@ def main(args):
         model = model.module
         
     model.eval()
-    ground_truth, prediction = run(model, tokenizer, dataloader, args)
+    studies, ground_truth, prediction = run(model, tokenizer, dataloader, args)
     if args.distributed:
+        studies = all_gather_object(args, studies)
         prediction = all_gather_object(args, prediction)
         ground_truth = all_gather_object(args, ground_truth)
     else:
+        studies = [studies]
         prediction = [prediction]
         ground_truth = [ground_truth]
 
     if is_master(args):
+        studies = [study for rank_studies in studies for study in rank_studies]
         prediction = torch.cat(prediction, dim=0)
         ground_truth = torch.cat(ground_truth, dim=0)
+
+        unique_indices = []
+        seen_studies = set()
+        for index, study in enumerate(studies):
+            if study not in seen_studies:
+                seen_studies.add(study)
+                unique_indices.append(index)
+        studies = [studies[index] for index in unique_indices]
+        prediction = prediction[unique_indices]
+        ground_truth = ground_truth[unique_indices]
 
         print(f'Compute metrics on {prediction.shape[0]} cases.')
         results = compute_metrics(ground_truth, prediction)
         for k, v in results.items():
-            print(f'{k}: {v}')
-            
+            print(f'{k}: {v:.4f}')
         if args.save:
             p = Path(args.save)
             p.parent.mkdir(parents=True, exist_ok=True)
-            with p.open("a", encoding="utf-8") as f:   # append one JSON per line
-                f.write(json.dumps(results, ensure_ascii=False))
-                f.write("\n")
+            prediction_df = pd.DataFrame(
+                prediction.float().numpy(),
+                index=[str(study) for study in studies],
+                columns=CLASSNAMES,
+            )
+            input_df = pd.read_csv(args.input_file, dtype={'study': str})
+            output_df = pd.DataFrame(index=input_df.index, columns=input_df.columns)
+            output_df['study'] = input_df['study']
+            output_df[list(CLASSNAMES)] = prediction_df.loc[input_df['study']].to_numpy()
+            output_df.to_csv(p, index=False, lineterminator='\r\n')
 
 
 if __name__ == '__main__':

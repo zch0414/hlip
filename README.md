@@ -18,9 +18,14 @@
 Directly leveraging uncurated clinical studies enables scalable language-image pre-training in 3D medical imaging, as the scale is no longer constrained by the manual effort required from clinicians to select a single representative scan or slice from each study. This paradigm could be more effective when equipped with a hierarchical attention mechanism inspired by the natural structure of the data: slice, scan, and study. We name this framework **H**ierarchical attention for **L**anguage-**I**mage **P**re-training (**HLIP**). For real-world clinical use, HLIP can be applied to studies containing either a single scan (e.g., chest CT) or multiple scans (e.g., brain MRI).
 
 ## Updates
+- **(2026-11)**
+  - We build **Neuro-VL**, using HLIP as the visual encoder. Here is the [paper](https://arxiv.org/abs/2611.15094), [code](https://github.com/MLNeurosurg/neuro-vl), and [model](https://huggingface.co/mlinslab/neuro-vl-8b-thinking), along with the proposed [evaluation benchmark](https://huggingface.co/datasets/mlinslab/neurobench) (NeuroBench) and [evaluation tool with LLM judges](https://github.com/MLNeurosurg/neurobench), as well as an [online demo](https://neurovl.mlins.org/). 
+  - Thank you for starring HLIP and for your interest in [MLiNS](https://mlins.org/), here an access token allowing you bypass the waitlist of the demo:\
+  **<code>nvpub_xJn3vjdG2U2ZPR08BLvxcbL37qIu2RT-rcjatWPpNtI</code>**
+  - **NeuroBench** also supports zero-shot classification evaluation, which is already implemented in the current repository. A benchmark blog post is coming soon.
 - **(2026-04)**
   - We support **MR-RATE** and train <code>vit_base_scan_study_dualdinotxt1568</code> on the training split using its provided report supervision. This model achieves an AUC of 76.4 on the internal test split, and a balanced ACC of 89.1, 46.7, and 44.6 on the Pub-Brain-5 dataset's anomaly detection, tumor classification and diseases classification, respectively. The training command is provided in the Training section.
-  - We test our <code>vit_large_slice_scan_study_dualdinotxt1568</code> [![huggingface weights](https://img.shields.io/badge/%F0%9F%A4%97%20Weights-yellow)](https://huggingface.co/zch0414/clip-vit_base-slice_scan_study-dualdinotxt1568) on MR-RATE test split and achieve an **AUC of 80.3**. This model achieves a balanced ACC of 91.5, 57.1, and 64.7 on the Pub-Brain-5 dataset's anomaly detection, tumor classification and diseases classification, respectively.
+  - We test our <code>vit_large_slice_scan_study_dualdinotxt1568</code> [![huggingface weights](https://img.shields.io/badge/%F0%9F%A4%97%20Weights-yellow)](https://huggingface.co/zch0414/clip-vit_large-slice_scan_study-dualdinotxt1568) on MR-RATE test split and achieve an **AUC of 80.3**. This model achieves a balanced ACC of 91.5, 57.1, and 64.7 on the Pub-Brain-5 dataset's anomaly detection, tumor classification and diseases classification, respectively.
   - We support **distributed evaluation** on all datasets, including CT-RATE, Rad-ChestCT, MR-RATE, Pub-Brain-5/Pub-Brain-5-GT, and RSNA.
   - We train <code>vit_base_slice_scan_dualdinotxt2744</code> on CT-RATE. The resulting model achieves an AUC of 79.8 on the internal CT-RATE evaluation and 71.8 on the external Rad-ChestCT evaluation. The training command is provided in the Training section.
   - If you need instructions for data processing or want to reproduce the results reported in the original paper, please refer to [v1.0](https://github.com/zch0414/hlip/tree/v1.0). We have removed all data processing instructions. We currently support only [itemized](https://github.com/MLNeurosurg/ItemizedCLIP/blob/main/Radiology_Tasks/src/open_ct_rate/itemized.json) supervision for training on the CT-RATE dataset. We have also updated the prompt templates used in all zero-shot evaluations. 
@@ -50,13 +55,13 @@ make install-training
 ### Models
 Models are released on HuggingFace and announced in the **Updates** section.
 
-### Evaluation
+### Evaluation (in the paper)
 CT-RATE
 ```bash
 torchrun --rdzv_endpoint=localhost:29500 --nproc_per_node 4 zeroshot_ctrate.py \
   --model clip_vit_base_slice_scan_dualdinotxt2744 \
   --resume /path/to/clip_vit_base_slice_scan_dualdinotxt2744.pt \
-  --data-root /data/ct_rate/valid/ \
+  --data-root /ct_rate/valid/ \
   --input-file ../../data/ct_rate/valid_labels.csv \
 ```
 
@@ -65,40 +70,83 @@ Rad-ChestCT
 torchrun --rdzv_endpoint=localhost:29500 --nproc_per_node 4 zeroshot_radchestct.py \
   --model clip_vit_base_slice_scan_dualdinotxt2744 \
   --resume /path/to/clip_vit_base_slice_scan_dualdinotxt2744.pt \
-  --data-root /data/rad_chestct/ \
+  --data-root /rad_chestct/ \
   --input-file ../../data/rad_chestct/rad_chestct_labels.csv \
-```
-
-MR-RATE
-```bash
-torchrun --rdzv_endpoint=localhost:29500 --nproc_per_node 8 zeroshot_mrrate.py \
-  --huggingface zch0414/clip-vit_large-scan_study-dualdinotxt1568 \
-  --data-root /data/mr_rate/ \
-  --input-file ../../data/mr_rate/mr_rate_test.csv
 ```
 
 Pub-Brain-5
 ```bash
 torchrun --rdzv_endpoint=localhost:29500 --nproc_per_node 8 zeroshot_pubbrain5.py \
   --huggingface zch0414/clip-vit_large-scan_study-dualdinotxt1568 \
-  --data-root /data/pub_brain_5/ \
+  --data-root /pub_brain_5/ \
   --input-file ../../data/pub_brain_5/pub_brain_5.csv
 ```
 
-RSNA
+### Evaluation (NeuroBench)
+Download the processed tensor dataset from [![huggingface Datasets](https://img.shields.io/badge/%F0%9F%A4%97%20Datasets-yellow)](https://huggingface.co/datasets/mlinslab/neurobench):
+```python
+from pathlib import Path
+from huggingface_hub import snapshot_download
+
+snapshot_download(
+    repo_id="mlinslab/neurobench",
+    repo_type="dataset",
+    allow_patterns="data/tensor/**",
+    local_dir="./neurobench",
+)
+
+root = Path("./neurobench/data/tensor/rsna")
+for batch in root.glob("batch_[0-4]"):
+    for patient in batch.iterdir():
+        patient.rename(root / patient.name)
+    batch.rmdir()
+```
+
+MR-RATE
 ```bash
-torchrun --rdzv_endpoint=localhost:29500 --nproc_per_node 8 zeroshot_rsna.py \
+torchrun --rdzv_endpoint=localhost:29500 --nproc_per_node 8 zeroshot_mrrate.py \
   --huggingface zch0414/clip-vit_large-scan_study-dualdinotxt1568 \
-  --data-root /data/rsna/ \
-  --input-file ../../data/rsna/rsna.csv
+  --data-root /neuro_bench/data/tensor/mr_rate/ \
+  --input-file ../../data/neuro_bench/mr_rate/mr_rate_test_74.csv \
+  --label-system 74
+```
+
+For the original <code>37 label system</code>, try the following commands:
+```bash
+  --input-file ../../data/neuro_bench/mr_rate/mr_rate_test_37.csv \
+  --label-system 37
+```
+
+CTRG-Brain-263K
+```bash
+torchrun --rdzv_endpoint=localhost:29500 --nproc_per_node 8 zeroshot_ctrgbrain.py \
+  --huggingface zch0414/clip-vit_large-scan_study-dualdinotxt1568 \
+  --data-root /neuro_bench/data/tensor/ctrg_brain_263k/abnormal/ \
+  --input-file ../../data/neuro_bench/ctrg_brain_263k/ctrg_brain_263k_abnormal_82.csv \
+```
+
+Open-Brain
+```bash
+torchrun --rdzv_endpoint=localhost:29500 --nproc_per_node 8 zeroshot_openbrain.py \
+--huggingface zch0414/clip-vit_large-scan_study-dualdinotxt1568 \
+--data-root /neuro_bench/data/tensor/ \
+--input-file ../../data/neuro_bench/open_brain/open_brain_large.csv \
 ```
 
 CQ500
 ```bash
 torchrun --rdzv_endpoint=localhost:29500 --nproc_per_node 8 zeroshot_cq500.py \
   --huggingface zch0414/clip-vit_large-scan_study-dualdinotxt1568 \
-  --data-root /data/cq500/ \
-  --input-file ../../data/cq500/cq500.csv
+  --data-root /neuro_bench/data/tensor/cq500/ \
+  --input-file ../../data/neuro_bench/cq500/cq500.csv
+```
+
+RSNA
+```bash
+torchrun --rdzv_endpoint=localhost:29500 --nproc_per_node 8 zeroshot_rsna.py \
+  --huggingface zch0414/clip-vit_large-scan_study-dualdinotxt1568 \
+  --data-root /neuro_bench/data/tensor/rsna/ \
+  --input-file ../../data/neuro_bench/rsna/rsna.csv
 ```
 
 ### Training

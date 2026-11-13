@@ -1,12 +1,9 @@
-# headers in the CSV file
 HEADERS = ("ICH", "IPH", "IVH", "SDH", "EDH", "SAH", "BleedLocation-Left", "BleedLocation-Right", "Fracture", "MassEffect", "MidlineShift")
 
 
-# classnames in the prompt
 CLASSNAMES = ("intracranial hemorrhage", "intraparenchymal hemorrhage", "intraventricular hemorrhage", "subdural hemorrhage", "extradural hemorrhage", "subarachnoid hemorrhage", "left-sided intracranial hemorrhage", "right-sided intracranial hemorrhage", "skull fracture", "mass effect", "midline shift")
 
 
-# prompt templates
 TEMPLATES = (
     lambda c: f"This study shows: {c}.",
     lambda c: f"This study shows: {c} identified.", 
