@@ -2,7 +2,7 @@
 > Official PyTorch implementation of the following paper:\
 > Towards Scalable Language-Image Pre-training for 3D Medical Imaging\
 > University of Michigan\
-> [![TMLR](https://img.shields.io/badge/TMLR-accepted-success.svg)](https://openreview.net/forum?id=WxHf4EcBWA)&nbsp; [![Ablation Blog](https://img.shields.io/badge/Ablation%20Blog-read-blue.svg)](https://zch0414.github.io/hlip-ablation/)&nbsp; [![huggingface weights](https://img.shields.io/badge/%F0%9F%A4%97%20Weights-yellow)](https://huggingface.co/collections/zch0414/hlip)&nbsp;
+> [![TMLR](https://img.shields.io/badge/TMLR-accepted-success.svg)](https://openreview.net/forum?id=WxHf4EcBWA)&nbsp; [![Ablation Blog](https://img.shields.io/badge/Ablation%20Blog-read-blue.svg)](https://zch0414.github.io/hlip_ablation/)&nbsp; [![Benchmark Blog](https://img.shields.io/badge/Benchmark%20Blog-read-blue.svg)](https://zch0414.github.io/hlip_benchmark/)&nbsp; [![huggingface weights](https://img.shields.io/badge/%F0%9F%A4%97%20Weights-yellow)](https://huggingface.co/collections/zch0414/hlip)&nbsp;
 
 
 
@@ -22,7 +22,7 @@ Directly leveraging uncurated clinical studies enables scalable language-image p
   - We build **Neuro-VL**, using HLIP as the visual encoder. Here is the [paper](https://arxiv.org/abs/2611.15094), [code](https://github.com/MLNeurosurg/neuro-vl), and [model](https://huggingface.co/mlinslab/neuro-vl-8b-thinking), along with the proposed [evaluation benchmark](https://huggingface.co/datasets/mlinslab/neurobench) (NeuroBench) and [evaluation tool with LLM judges](https://github.com/MLNeurosurg/neurobench), as well as an [online demo](https://neurovl.mlins.org/). 
   - Thank you for starring HLIP and for your interest in [MLiNS](https://mlins.org/), here an access token allowing you bypass the waitlist of the demo:\
   **<code>nvpub_xJn3vjdG2U2ZPR08BLvxcbL37qIu2RT-rcjatWPpNtI</code>**
-  - **NeuroBench** also supports zero-shot classification evaluation, which is already implemented in the current repository. A benchmark blog post is coming soon.
+  - **NeuroBench** also supports zero-shot classification evaluation. See this [blog](https://zch0414.github.io/hlip_benchmark/) for the full results. The evaluation pipeline has already been implemented in the current repository.
 - **(2026-04)**
   - We support **MR-RATE** and train <code>vit_base_scan_study_dualdinotxt1568</code> on the training split using its provided report supervision. This model achieves an AUC of 76.4 on the internal test split, and a balanced ACC of 89.1, 46.7, and 44.6 on the Pub-Brain-5 dataset's anomaly detection, tumor classification and diseases classification, respectively. The training command is provided in the Training section.
   - We test our <code>vit_large_slice_scan_study_dualdinotxt1568</code> [![huggingface weights](https://img.shields.io/badge/%F0%9F%A4%97%20Weights-yellow)](https://huggingface.co/zch0414/clip-vit_large-slice_scan_study-dualdinotxt1568) on MR-RATE test split and achieve an **AUC of 80.3**. This model achieves a balanced ACC of 91.5, 57.1, and 64.7 on the Pub-Brain-5 dataset's anomaly detection, tumor classification and diseases classification, respectively.
